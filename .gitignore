@@ -1,0 +1,21 @@
+# ESP-IDF build output
+build/
+
+# Generated config: sdkconfig.defaults is the source of truth.
+# Delete these lines if you prefer to commit the full sdkconfig.
+sdkconfig
+sdkconfig.old
+
+# Components downloaded by the component manager (re-fetched on build).
+# Keep dependencies.lock committed so component versions stay fixed.
+managed_components/
+
+# Editors / tools
+.vscode/
+.idea/
+.cache/
+.clangd
+*.swp
+
+# macOS
+.DS_Store
