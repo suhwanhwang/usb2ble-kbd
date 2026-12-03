@@ -4,7 +4,7 @@
 
 *ESP32-S3 firmware that turns a wired USB keyboard into a Bluetooth LE (HID over GATT) keyboard, e.g. for an iPad.*
 
-제작기: [유선 USB 키보드를 아이패드 블루투스 키보드로 바꾸기 (ESP32-S3)](https://shwang.dev/maker/2026/12/03/usb-keyboard-to-ble-esp32s3.html)
+제작기: [유선 USB 키보드를 블루투스 키보드로 바꾸기 (ESP32-S3)](https://shwang.dev/maker/2026/12/03/usb-keyboard-to-ble-esp32s3.html)
 
 - 프레임워크: ESP-IDF v5.4.5 (v5.3 이상), Bluedroid BLE, 컴포넌트 `usb_host_hid`·`led_strip`
 - 상태: **실기 테스트 완료** (2026-12-03, 소형 한국어 USB 키보드 + iPad): 타이핑, 한/영(Caps Lock), Num Lock 토글, 재부팅 후 자동 재연결 확인
