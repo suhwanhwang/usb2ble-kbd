@@ -41,6 +41,10 @@ static void led_task(void *arg)
             set_rgb(0, LED_BRIGHTNESS, 0);
             vTaskDelay(pdMS_TO_TICKS(200));
             break;
+        case LED_STATE_OFF:
+            led_strip_clear(s_strip);
+            vTaskDelay(pdMS_TO_TICKS(200));
+            break;
         }
     }
 }

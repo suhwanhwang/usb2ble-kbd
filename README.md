@@ -258,19 +258,51 @@ WS2812 하나를 RMT로 구동합니다. 별도 태스크가 `s_state`에 따라
 
 `sdkconfig.defaults`는 `sdkconfig`가 없을 때만 적용됩니다. 값을 바꿨다면 `sdkconfig`를 지우고 다시 빌드하거나 `idf.py menuconfig`로 수정하세요.
 
+## 전원 관리
+
+- CPU 80MHz 고정 (`sdkconfig.defaults`)
+- **자동 딥 슬립** (`main.c`): 연결 상태에서 키 입력 없이 10분(`IDLE_TIMEOUT_MS`), 또는 연결 없이 3분(`ADV_TIMEOUT_MS`) 지나면 딥 슬립. 잠들기 전 모든 키 해제 리포트를 보내고 LED를 끕니다.
+- **깨우기**: 깨우기 소스 없음. 전원 스위치를 껐다 켜거나 RST 버튼을 누르면 부팅 후 약 1초 만에 iPad에 자동 재연결됩니다. USB 키 입력으로는 깨울 수 없습니다(딥 슬립 중 USB 호스트 꺼짐).
+- **한계**: 키보드 VBUS가 5V 라인에 직접 연결돼 있어 딥 슬립 중에도 키보드·부스트 모듈·레귤레이터가 전류를 씁니다. 대기 전력을 0에 가깝게 하려면 전원 스위치나 MOSFET으로 키보드 VBUS를 차단해야 합니다.
+- **측정값** (2026-12-03, 배터리 쪽, 소형 멤브레인 키보드): 사용 중 **90mA**, 딥 슬립 **5.5mA**
+- 18650 (2500mAh) 기준: 계속 사용 약 23시간, 계속 슬립 약 16일, 하루 8시간 사용 + 16시간 슬립 약 2.5일
+
 ## 문제 해결
 
-| 증상 | 확인 |
+### 전원·하드웨어
+
+| 증상 | 원인과 해결 |
 |---|---|
-| `keyboard attached` 로그가 안 나옴 | OTG 패드 납땜, 젠더가 데이터 지원인지, 키보드 LED가 켜지는지 |
-| 아이패드 목록에 안 보임 | LED 파랑 깜빡임인지, 로그에 `advertising` 있는지 |
-| 페어링이 꼬임 | 아이패드에서 "이 기기 지우기" 후 `idf.py -p PORT erase-flash flash` |
-| 한/영 전환 | 아이패드 설정 → 일반 → 키보드 → 하드웨어 키보드에서 Caps Lock/Ctrl+Space 설정 확인 |
-| K가 "2", J가 "1"처럼 숫자로 입력됨 | Num Lock이 켜짐. 키보드의 Num Lock 키로 끄기 (iPad는 Num Lock을 관리하지 않아 펌웨어가 직접 토글) |
-| `Partial data write into ADV` 경고 | 광고 패킷 31바이트 초과. 기기 이름을 늘렸다면 줄이거나 이름을 스캔 응답으로 옮기기 |
+| 배터리 스위치를 켰는데 빨간 전원 LED만 켜짐 (간헐적) | 칩이 **다운로드 모드**로 부팅됨. USB 전원이 없는 CH343이 켜지는 순간 자동 리셋 회로(Q2)가 GPIO0을 잠깐 LOW로 당김(나중에 재면 GPIO0은 3.3V). **RST 버튼**으로 복구. 빈도 줄이기: RST–GND에 47~100µF(EN 지연, 보드 기본 10µF는 부족), GPIO0–3V3에 1~2.2kΩ 풀업. 근본 해결은 Q2(또는 R7) 제거 후 업로드 시 BOOT 누르기. 확인법: 빨간불 상태에서 `esptool.py -p PORT --before no_reset chip_id`가 접속되면 다운로드 모드 |
+| 딥 슬립 후 반응 없음 | 정상. 깨우기 소스가 없으므로 전원 스위치를 껐다 켜거나 RST. USB 케이블이 꽂혀 있으면 스위치로는 안 꺼지므로 RST |
+| 키보드에 전원이 안 들어감 (USB-A 직접 배선) | 5Vin 핀은 다이오드(D3) 뒤라 **입력 전용**. USB-A VBUS는 부스트 출력(스위치 뒤)에 연결 |
+| `keyboard attached` 로그가 안 나옴 | OTG 패드 납땜, 젠더가 데이터 지원인지, 키보드 LED가 켜지는지. 4패드 USB-C 플러그로 만든 젠더는 뒤집어 꽂아 보기 |
 | OTG 젠더와 USB-C 케이블이 같이 안 꽂힘 | 케이블형 OTG 또는 얇은 젠더 직접 제작 (하드웨어 섹션 참고) |
-| 업로드 실패 | CH343P 포트인지, 데이터 케이블인지, BOOT+RST로 다운로드 모드 진입 |
-| `idf.py` 명령 없음 | `eim shell` 또는 activation 명령으로 환경 불러오기 |
+| 깨어난 직후 `E HUB: Root port reset failed` | 딥 슬립 중에도 키보드에 전원이 들어가 있어 첫 리셋에 응답이 늦은 것. 곧이어 `keyboard attached`가 나오면 무시 |
+
+### 키보드·BLE
+
+| 증상 | 원인과 해결 |
+|---|---|
+| 아이패드 목록에 안 보임 | LED 파랑 깜빡임인지, 로그에 `advertising` 있는지. 3분간 연결이 없으면 딥 슬립에 들어가므로 RST |
+| 페어링이 꼬임 | 아이패드에서 "이 기기 지우기" 후 `idf.py -p PORT erase-flash flash` |
+| 첫 페어링 때 `GATT_INSUF_AUTHENTICATION`, `LTK IS USED INSTEAD OF STK` | 정상. iPad가 암호화 전에 HID 설정을 쓰려다 거절당한 뒤 페어링을 시작하는 과정 |
+| `Partial data write into ADV` 경고 | 광고 패킷 31바이트 초과. 기기 이름을 늘렸다면 줄이거나 이름을 스캔 응답으로 옮기기 |
+| K가 "2", J가 "1"처럼 숫자로 입력됨 | Num Lock이 켜짐. 키보드의 Num Lock 키로 끄기 (iPad는 Num Lock을 관리하지 않아 펌웨어가 직접 토글, 시작 시 꺼짐) |
+| 한/영 전환 | 아이패드 설정 → 일반 → 키보드 → 하드웨어 키보드에서 Caps Lock/Ctrl+Space 설정 확인 |
+| `ignoring HID iface 1` | 정상. 멀티미디어 키 인터페이스는 아직 지원하지 않음 |
+
+### 개발 환경
+
+| 증상 | 원인과 해결 |
+|---|---|
+| `idf.py` 명령 없음 | `eim shell` 또는 eim activation 명령으로 환경 불러오기 |
+| `eim install -p v5.4.5`가 엉뚱하게 설치됨 | `-p`는 설치 경로 옵션. 버전은 `-i`: `eim install -i v5.4.5 -t esp32s3` |
+| VS Code `[ChildProcessFailed] idf_tools.py export` | Output → ESP-IDF 로그 확인. `tool esp-rom-elfs has no installed versions`면 `~/.espressif/tools/python/v5.4.5/venv/bin/python3 ~/.espressif/v5.4.5/esp-idf/tools/idf_tools.py install esp-rom-elfs` 후 Reload Window |
+| VS Code가 "Select a Kit" 물어봄 | Microsoft CMake Tools 확장의 창. `[Unspecified]` 선택 후 이 워크스페이스에서 CMake Tools 비활성화 (`"cmake.configureOnOpen": false`) |
+| 업로드 실패 | CH343P 포트(오른쪽)인지, 데이터 케이블인지, BOOT 누른 채 RST로 다운로드 모드 진입 |
+| `Could not exclusively lock port` | 모니터가 포트를 잡고 있음. 모니터 터미널에서 `Ctrl + ]` 또는 터미널 닫기 (`lsof \| grep usbmodem`로 확인) |
+| 모니터에 `Waiting for the device to reconnect` | USB 연결이 끊김. 다시 꽂으면 자동 재연결, 멈추려면 `Ctrl + ]` |
 
 ## Git
 
@@ -279,7 +311,6 @@ WS2812 하나를 RMT로 구동합니다. 별도 태스크가 `s_state`에 따라
 ## 다음 단계 (추후)
 
 - 배터리 전압 측정 (B+ → 100k/100k 분압 → GPIO1~10 ADC1) + 저전압 시 딥 슬립
-- 일정 시간 입력 없으면 딥 슬립, 버튼으로 깨우기
 - BLE 연결 간격 조정으로 전력 절감
 - 멀티미디어 키(iface 1, Consumer Control) 지원: 볼륨·재생 키를 BLE Consumer 리포트로 전달
 - Num Lock 상태를 NVS에 저장해 재부팅 후 유지
