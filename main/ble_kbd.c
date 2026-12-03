@@ -117,9 +117,23 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
     case ESP_GAP_BLE_AUTH_CMPL_EVT:
         if (param->ble_security.auth_cmpl.success) {
             ESP_LOGI(TAG, "paired/encrypted");
+            esp_gap_conn_params_t cp;
+            if (esp_ble_get_current_conn_params(param->ble_security.auth_cmpl.bd_addr, &cp) == ESP_OK) {
+                // interval unit 1.25 ms, timeout unit 10 ms
+                ESP_LOGI(TAG, "conn params: interval %.2f ms, latency %d, timeout %d ms",
+                         cp.interval * 1.25, cp.latency, cp.timeout * 10);
+            }
         } else {
             ESP_LOGW(TAG, "pairing failed, reason 0x%x", param->ble_security.auth_cmpl.fail_reason);
         }
+        break;
+    case ESP_GAP_BLE_UPDATE_CONN_PARAMS_EVT:
+        // Logged whenever the iPad (or we) change the connection parameters
+        ESP_LOGI(TAG, "conn params updated (status %d): interval %.2f ms, latency %d, timeout %d ms",
+                 param->update_conn_params.status,
+                 param->update_conn_params.conn_int * 1.25,
+                 param->update_conn_params.latency,
+                 param->update_conn_params.timeout * 10);
         break;
     case ESP_GAP_BLE_ADV_START_COMPLETE_EVT:
         if (param->adv_start_cmpl.status != ESP_BT_STATUS_SUCCESS) {
