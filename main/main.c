@@ -31,9 +31,15 @@ static void on_usb_attach(bool attached)
     s_kbd_attached = attached;
 }
 
+// LED bit 0 = Num Lock. Compact keyboards with an embedded keypad (U I O / J K L / M)
+// switch those keys to numbers when the host turns Num Lock on, so K would type "2".
+// iPad does not manage Num Lock, so its bit is dropped here; usb_kbd.c keeps its own
+// Num Lock state, toggled by the keyboard's Num Lock key (off at start).
+#define LED_NUM_LOCK 0x01
+
 static void on_ble_leds(uint8_t leds)
 {
-    usb_kbd_set_leds(leds);
+    usb_kbd_set_leds(leds & ~LED_NUM_LOCK);
 }
 
 void app_main(void)

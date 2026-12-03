@@ -10,15 +10,22 @@ sdkconfig.old
 # Keep dependencies.lock committed so component versions stay fixed.
 managed_components/
 
-# Editors / tools
+# Editors / tools (.vscode holds machine-specific port/IDF paths)
 .vscode/
 .idea/
 .cache/
 .clangd
 *.swp
 
-# macOS
+# Python / logs (idf.py scripts, saved monitor logs, core dumps)
+__pycache__/
+*.pyc
+*.log
+core_dump*
+
+# OS
 .DS_Store
+Thumbs.db
 
 # ESP-IDF Installation Manager config (local install settings)
 eim_config.toml

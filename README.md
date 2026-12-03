@@ -2,8 +2,47 @@
 
 유선 USB 키보드를 BLE 키보드로 바꿔 아이패드에 연결하는 펌웨어.
 
+- 프레임워크: ESP-IDF v5.4.5 (v5.3 이상), Bluedroid BLE, 컴포넌트 `usb_host_hid`·`led_strip`
+- 상태: **실기 테스트 완료** (2026-12-03, 소형 한국어 USB 키보드 + iPad): 타이핑, 한/영(Caps Lock), Num Lock 토글, 재부팅 후 자동 재연결 확인
+
+## 구조
+
+키보드가 보내는 8바이트 입력 리포트를 변환 없이 BLE로 그대로 전달하므로 코드가 단순하고 지연이 거의 없습니다. 아이패드의 Caps Lock LED 상태는 반대 방향으로 키보드에 전달됩니다.
+
+```mermaid
+flowchart LR
+    KBD[USB 키보드] -- "키 입력 8B" --> USB
+    subgraph S3["ESP32-S3 (N16R8)"]
+        USB["usb_kbd.c<br/>USB 호스트"] -- on_usb_report --> MAIN["main.c<br/>콜백 연결·상태 판단"]
+        MAIN -- ble_kbd_send --> BLE["ble_kbd.c<br/>BLE HID 장치"]
+        BLE -. on_ble_leds .-> MAIN
+        MAIN -. usb_kbd_set_leds .-> USB
+        MAIN --> LED["status_led.c<br/>GPIO48"]
+    end
+    BLE -- "BLE HID" --> IPAD[iPad]
+    IPAD -. "Caps Lock LED 1B" .-> BLE
+    USB -. "LED 1B" .-> KBD
 ```
-키보드 ─USB─▶ ESP32-S3 (USB Host HID) ─▶ (BLE HID Device) ─BLE─▶ iPad
+
+- 실선: 키 입력 리포트 (키보드 → iPad)
+- 점선: Caps Lock LED (iPad → 키보드)
+- USB 모듈과 BLE 모듈은 서로를 모르고, `main.c`가 콜백으로만 연결합니다.
+
+### 프로젝트 구조
+
+```
+usb2ble-kbd/
+├── CMakeLists.txt          # ESP-IDF 프로젝트 정의
+├── sdkconfig.defaults      # 기본 설정 (BLE, HID, 16MB flash, 80MHz)
+├── dependencies.lock       # 컴포넌트 버전 고정 (커밋)
+├── main/
+│   ├── CMakeLists.txt      # 소스 등록, bt/esp_hid/nvs_flash 의존
+│   ├── idf_component.yml   # usb_host_hid, led_strip
+│   ├── main.c
+│   ├── usb_kbd.c / .h
+│   ├── ble_kbd.c / .h
+│   └── status_led.c / .h
+└── README.md
 ```
 
 | 파일 | 역할 |
@@ -22,13 +61,21 @@
 | 항목 | 내용 |
 |---|---|
 | 보드 | ESP32-S3-WROOM-1 **N16R8** 개발보드 (CH343P + 네이티브 USB, USB-C 2개) |
-| 키보드 연결 | 위쪽 "USB & OTG" 포트 (GPIO19 D−, GPIO20 D+) + USB-C(수)→USB-A(암) OTG 젠더 |
-| 업로드·로그·전원 | 아래쪽 "USB to Serial"(CH343P) 포트 + 데이터용 USB-C 케이블 |
+| 키보드 연결 | "USB & OTG" 포트 (GPIO19 D−, GPIO20 D+) + USB-C(수)→USB-A(암) OTG 젠더 |
+| 업로드·로그·전원 | "USB to Serial"(CH343P) 포트 + 데이터용 USB-C 케이블 |
 | 상태 LED | GPIO48 WS2812 |
 | 필수 개조 | **USB-OTG 패드 납땜** (OTG 포트로 키보드에 5V 공급) |
 | 배터리 (선택) | 103450 리포 + 충전·부스트 모듈(5.0~5.1V 출력) → 5V0 핀 |
 
 사용 금지 핀: GPIO35~37 (옥탈 PSRAM), GPIO0·3·45·46 (스트래핑)
+
+**포트 위치**: USB-C 단자를 아래로 두고 볼 때 **왼쪽 = USB & OTG(키보드)**, **오른쪽 = USB to Serial(CH343P, 업로드·로그)**. CH343P 칩은 오른쪽 포트 바로 위의 작은 정사각형 칩입니다.
+
+**OTG 젠더가 안 들어갈 때**: 두 포트가 붙어 있어 일반 젠더와 USB-C 케이블을 동시에 꽂기 어렵습니다. 케이블형 OTG를 쓰거나, USB-C 플러그 보드(V/D−/D+/G)와 USB-A 소켓을 같은 이름끼리 1:1로 이어 얇은 젠더를 만듭니다. 4패드 플러그 보드는 D+/D−가 한쪽 면만 연결된 경우가 있어, 인식이 안 되면 뒤집어 꽂습니다.
+
+**전원 경로 주의**: 5Vin 핀은 다이오드(D3)를 거쳐 들어가는 **입력 전용**입니다. CH343P 포트로 전원을 넣을 때 5Vin 핀에는 5V가 나오지 않으므로, USB-A 소켓의 VBUS를 5Vin에 연결하는 방식은 외부 5V를 5Vin과 VBUS에 함께 넣거나 IN-OUT 패드를 연결했을 때만 동작합니다.
+
+USB-A 소켓 핀 순서는 한 줄로 VBUS → D− → D+ → GND이며, 바깥 두 개가 전원입니다. 키보드를 꽂기 전에 VBUS–GND 사이가 약 4.6~5V인지 멀티미터로 확인하세요.
 
 ---
 
@@ -100,6 +147,7 @@ idf.py build
 3. **USB-OTG 패드 납땜** (OTG 포트로 키보드 5V 공급).
    ⚠️ 납땜 후에는 OTG 포트를 PC에 꽂지 말 것.
 4. **키보드 연결**: C→A OTG 젠더로 "USB & OTG" 포트에 꽂기 → LED **초록** + 로그 `keyboard attached`.
+5. **타이핑 확인**: 아이패드 메모 앱에서 입력. Num Lock 표시등이 켜져 있으면 키보드의 Num Lock 키로 끕니다.
 
 정상 로그 예:
 ```
@@ -107,7 +155,108 @@ I (xxx) ble_kbd: advertising
 I (xxx) usb_kbd: keyboard attached (iface 0)
 I (xxx) ble_kbd: connected
 I (xxx) ble_kbd: paired/encrypted
+I (xxx) usb_kbd: ignoring HID iface 1 (subclass 0, proto 0)   ← 멀티미디어 키 인터페이스, 정상
+I (xxx) usb_kbd: LEDs -> keyboard: 0x00 (num lock off)
 ```
+
+첫 페어링 때 `E BT_GATT: ... GATT_INSUF_AUTHENTICATION`과 `W BT_SMP: FOR LE SC LTK IS USED INSTEAD OF STK`가 찍힐 수 있습니다. iPad가 암호화 전에 HID 설정을 쓰려다 거절당한 뒤 페어링을 시작하는 정상 과정입니다.
+
+## 5. 코드 설명
+
+### main.c: 초기화와 연결
+
+세 모듈을 초기화하고 콜백으로 이어 주기만 합니다.
+
+1. `nvs_flash_init()`: BLE 본딩 키가 NVS에 저장되므로 가장 먼저 초기화합니다. 파티션이 깨졌거나 버전이 다르면 지우고 다시 만듭니다.
+2. `status_led_init()`: LED 태스크 시작
+3. `ble_kbd_init(DEVICE_NAME, on_ble_leds)`: BLE 키보드 시작, LED 변경 콜백 등록
+4. `usb_kbd_init(on_usb_report, on_usb_attach)`: USB 호스트 시작, 키 입력·부착 콜백 등록
+
+| 콜백 | 호출 시점 | 하는 일 |
+|---|---|---|
+| `on_usb_report` | 키를 누르거나 뗄 때마다 | `ble_kbd_send()`로 8바이트 그대로 전송 |
+| `on_usb_attach` | 키보드 꽂음/뽑음 | `s_kbd_attached` 갱신 |
+| `on_ble_leds` | 아이패드에서 Caps Lock 등 변경 | `usb_kbd_set_leds()`로 키보드 LED 갱신 |
+
+메인 루프는 200ms마다 BLE 연결과 키보드 연결 여부를 보고 LED 상태(파랑/노랑/초록)를 정합니다. 키 전달은 콜백에서 즉시 처리하므로 루프 주기와 무관합니다.
+
+**8바이트를 그대로 넘기는 이유**: USB boot 키보드 리포트는 `[수식키][예약][키코드 ×6]` 형식입니다. BLE 쪽 리포트 맵을 같은 형식으로 정의했기 때문에 키코드 변환이 필요 없습니다.
+
+### usb_kbd.c: USB 호스트
+
+ESP-IDF `peripherals/usb/host/hid` 예제와 같은 구조로, 태스크 3개가 나눠 맡습니다. 블로킹되는 제어 전송은 모두 앱 태스크에서만 합니다.
+
+| 태스크 | 역할 |
+|---|---|
+| `usb_lib` | `usb_host_install()` 후 `usb_host_lib_handle_events()` 반복 (USB 버스 이벤트) |
+| HID 백그라운드 | `hid_host_install()`이 생성. 드라이버 콜백 실행 |
+| `usb_app` | 큐에서 이벤트를 꺼내 장치 열기·LED 설정 |
+
+**키보드를 꽂으면**
+
+1. 드라이버가 인터페이스마다 `hid_driver_cb`를 호출 → 큐에 넣기만 함 (콜백 안에서 제어 전송을 하면 드라이버 태스크가 막힘)
+2. `usb_app`이 `open_hid_device()`로 장치를 엶
+3. `sub_class == BOOT && proto == KEYBOARD`인 인터페이스만 키보드로 인정. 미디어 키·마우스 등 다른 인터페이스는 열기만 하고 무시
+4. `set_protocol(BOOT)`: 항상 8바이트 표준 형식으로 보내게 함
+5. `set_idle(0)`: 상태가 바뀔 때만 리포트 전송 (일부 키보드는 거부하므로 에러 무시)
+6. `hid_host_device_start()`로 수신 시작
+
+**키를 누르면**: `INPUT_REPORT` 이벤트에서 데이터를 읽어 앞 8바이트를 `on_usb_report`로 넘깁니다. 짧으면 0으로 채웁니다.
+
+**키보드를 뽑으면**: 장치를 닫고 모든 키를 뗀 빈 리포트를 한 번 보냅니다. 키를 누른 채 뽑아도 아이패드에서 키가 눌린 상태로 남지 않게 하기 위함입니다.
+
+**키보드 LED**: `usb_kbd_set_leds()`는 큐에만 넣고, `usb_app`이 `send_leds()`에서 `set_report(OUTPUT)`로 1바이트를 키보드에 보냅니다. 키보드를 꽂을 때는 LED 상태를 항상 한 번 보냅니다(0이어도). 일부 키보드가 Num Lock이 켜진 채로 시작하기 때문입니다.
+
+**Num Lock (로컬 관리)**: 소형 키보드는 U·I·O / J·K·L / M에 숫자패드가 겹쳐 있어, 호스트가 Num Lock을 켜면 K가 "2"로 입력됩니다. iPad는 Num Lock을 관리하지 않으므로:
+
+- `main.c`의 `on_ble_leds()`가 iPad에서 온 LED 값에서 Num Lock 비트(0x01)를 버립니다.
+- `usb_kbd.c`가 Num Lock 상태(`s_num_lock`, 시작 시 꺼짐)를 직접 갖고 있습니다. 입력 리포트를 직전 리포트와 비교해 Num Lock 키(0x53)가 **새로 눌린 순간**에만 토글 이벤트를 큐에 넣습니다(누르고 있어도 한 번).
+- 키보드로 보내는 값 = `호스트 LED(Num Lock 제외) | 로컬 Num Lock`. 켜지면 키보드가 해당 키를 숫자패드 키코드로 보내고, iPad는 숫자로 입력합니다.
+
+### ble_kbd.c: BLE HID 키보드
+
+Bluedroid 위에 `esp_hid` 컴포넌트로 HID over GATT(HOGP) 키보드를 만듭니다. HID 서비스와 특성은 `esp_hidd_dev_init()`이 리포트 맵을 보고 자동으로 생성합니다.
+
+**초기화 순서**
+
+1. BT 컨트롤러를 BLE 모드로 켜고 Bluedroid 활성화
+2. GAP 콜백 등록, 기기 이름·광고 데이터 설정. 광고에 HID 서비스 UUID(0x1812)와 외형 '키보드'를 넣어 아이패드가 키보드 아이콘으로 표시
+    - 광고 패킷은 최대 31바이트입니다. flags 3 + 외형 4 + UUID16 4 + 이름 18 = 29바이트가 되도록 송신 출력(tx power)과 선호 연결 간격은 넣지 않습니다(`include_txpower = false`, `min/max_interval = 0`). 넘치면 `BTM_BleWriteAdvData, Partial data write into ADV` 경고가 나고 이름이 잘립니다.
+3. 보안: `SC_BOND` + `IO_CAP_NONE` → 화면·키패드가 없으므로 PIN 없는 Just Works 페어링, 본딩 키는 NVS에 저장
+4. GATT 콜백으로 `esp_hidd_gatts_event_handler` 등록 후 `esp_hidd_dev_init()`
+
+| HID 이벤트 | 처리 |
+|---|---|
+| `START` | HID 서비스 등록 완료 → 이때 광고 시작 (서비스 준비 전 연결 방지) |
+| `CONNECT` | `s_connected = true` |
+| `DISCONNECT` | `s_connected = false`, 광고 재시작 |
+| `OUTPUT` | 아이패드가 보낸 LED 1바이트를 `on_ble_leds`로 전달 |
+
+GAP에서는 `SEC_REQ`에 `esp_ble_gap_security_rsp(true)`로 페어링을 수락하고, `AUTH_CMPL`에서 결과를 로그로 남깁니다.
+
+**리포트 맵 (Report ID 1)**
+
+- 입력 8바이트: 수식키 8비트 + 예약 1바이트 + 키코드 6개 (USB boot 리포트와 동일)
+- 출력 1바이트: Num/Caps/Scroll/Compose/Kana LED 5비트 + 패딩 3비트
+- 키코드 범위 0~255: 흔한 예제는 0x65까지만 허용해 한/영(LANG1, 0x90)과 한자(LANG2, 0x91)가 버려집니다. 여기서는 255까지 열어 한국어 키보드 키가 그대로 전달됩니다.
+
+전송은 `esp_hidd_dev_input_set(dev, 0, 1, report, 8)` 한 줄이며, 연결되지 않은 상태의 입력은 버립니다.
+
+### status_led.c
+
+WS2812 하나를 RMT로 구동합니다. 별도 태스크가 `s_state`에 따라 색을 칠하고, `main.c`는 `status_led_set()`으로 상태만 바꿉니다. 밝기는 `LED_BRIGHTNESS = 8`(0~255)로 낮게 두어 눈부심과 전력을 줄였습니다.
+
+### 설정 파일
+
+| 설정 (`sdkconfig.defaults`) | 이유 |
+|---|---|
+| `ESPTOOLPY_FLASHSIZE_16MB` | N16R8 = 플래시 16MB |
+| `BT_BLUEDROID_ENABLED`, `BT_BLE_ENABLED`, `BT_GATTS_ENABLE` | Bluedroid BLE + GATT 서버 |
+| `BT_BLE_42_FEATURES_SUPPORTED=y`, `BT_BLE_50_FEATURES_SUPPORTED=n` | S3 기본값(BLE 5.0)에서는 레거시 광고 API가 꺼져 있어 4.2 방식으로 되돌림 |
+| `BT_HID_ENABLED`, `BT_HID_DEVICE_ENABLED` | `esp_hid` 디바이스 역할 |
+| `ESP_DEFAULT_CPU_FREQ_MHZ_80` | 키 중계에는 80MHz로 충분, 전력 절감 |
+
+`sdkconfig.defaults`는 `sdkconfig`가 없을 때만 적용됩니다. 값을 바꿨다면 `sdkconfig`를 지우고 다시 빌드하거나 `idf.py menuconfig`로 수정하세요.
 
 ## 문제 해결
 
@@ -117,6 +266,9 @@ I (xxx) ble_kbd: paired/encrypted
 | 아이패드 목록에 안 보임 | LED 파랑 깜빡임인지, 로그에 `advertising` 있는지 |
 | 페어링이 꼬임 | 아이패드에서 "이 기기 지우기" 후 `idf.py -p PORT erase-flash flash` |
 | 한/영 전환 | 아이패드 설정 → 일반 → 키보드 → 하드웨어 키보드에서 Caps Lock/Ctrl+Space 설정 확인 |
+| K가 "2", J가 "1"처럼 숫자로 입력됨 | Num Lock이 켜짐. 키보드의 Num Lock 키로 끄기 (iPad는 Num Lock을 관리하지 않아 펌웨어가 직접 토글) |
+| `Partial data write into ADV` 경고 | 광고 패킷 31바이트 초과. 기기 이름을 늘렸다면 줄이거나 이름을 스캔 응답으로 옮기기 |
+| OTG 젠더와 USB-C 케이블이 같이 안 꽂힘 | 케이블형 OTG 또는 얇은 젠더 직접 제작 (하드웨어 섹션 참고) |
 | 업로드 실패 | CH343P 포트인지, 데이터 케이블인지, BOOT+RST로 다운로드 모드 진입 |
 | `idf.py` 명령 없음 | `eim shell` 또는 activation 명령으로 환경 불러오기 |
 
@@ -129,3 +281,5 @@ I (xxx) ble_kbd: paired/encrypted
 - 배터리 전압 측정 (B+ → 100k/100k 분압 → GPIO1~10 ADC1) + 저전압 시 딥 슬립
 - 일정 시간 입력 없으면 딥 슬립, 버튼으로 깨우기
 - BLE 연결 간격 조정으로 전력 절감
+- 멀티미디어 키(iface 1, Consumer Control) 지원: 볼륨·재생 키를 BLE Consumer 리포트로 전달
+- Num Lock 상태를 NVS에 저장해 재부팅 후 유지
