@@ -107,7 +107,25 @@ USB-A D+ ─────────────────── GPIO20
 
 ESP-IDF Installation Manager(`eim`)로 설치합니다. 검증된 버전: **ESP-IDF v5.4.5** (요구 사항: v5.3 이상).
 
-**변경 범위**: ESP-IDF와 툴체인을 사용자 폴더(`~/.espressif` 등)에만 설치합니다. OS 설정이나 다른 Python 환경은 바뀌지 않습니다.
+**변경 범위**: Homebrew로 의존 패키지와 eim을 설치하고(Homebrew 영역에만 설치), ESP-IDF와 툴체인은 사용자 폴더(`~/.espressif` 등)에만 설치합니다. OS 설정이나 다른 Python 환경은 바뀌지 않습니다.
+
+**① 의존 패키지 설치** ([ESP-IDF macOS 설치 문서](https://docs.espressif.com/projects/esp-idf/en/latest/get-started/macos-setup.html) 기준, Python 3.10 이상 필요)
+
+```bash
+brew install libgcrypt glib pixman sdl2 libslirp dfu-util cmake python
+```
+
+**② eim 설치** (Homebrew로 설치하면 `brew upgrade`로 쉽게 업데이트됩니다)
+
+```bash
+brew tap espressif/eim
+brew install eim                 # CLI
+# brew install --cask eim-gui    # GUI 앱을 원하면
+```
+
+Homebrew를 쓰지 않으면 Espressif 다운로드 페이지에서 macOS용 설치 파일을 받을 수도 있습니다([EIM 문서](https://docs.espressif.com/projects/idf-im-ui/en/latest/) 참고).
+
+**③ ESP-IDF 설치**
 
 ```bash
 eim install -i v5.4.5 -t esp32s3
@@ -124,27 +142,41 @@ eim shell        # 환경이 적용된 셸 열기
 
 `idf.py: command not found`가 나오면 환경을 아직 불러오지 않은 것입니다.
 
+### VS Code를 쓸 경우 (선택)
+
+1. **ESP-IDF** 확장(Espressif)을 설치합니다. 확장이 `~/.espressif/tools/eim_idf.json`을 읽어 eim으로 설치한 버전을 자동으로 찾습니다.
+2. 프로젝트 폴더를 열고 `Cmd+Shift+P` → **ESP-IDF: Select Current ESP-IDF Version** → v5.4.5
+3. **ESP-IDF: Set Espressif Device Target** → `esp32s3` → USB to UART bridge
+4. **ESP-IDF: Select Port to Use** → CH343P 포트, 하단 상태바의 Flash method는 **UART**
+5. 하단 상태바 버튼: 🔧 빌드, ⚡ 플래시, 🖥 모니터, 🔥 빌드·플래시·모니터 한 번에
+6. "Select a Kit" 창이 뜨면 Microsoft CMake Tools 확장의 창입니다. `[Unspecified]`를 고르고 이 워크스페이스에서는 CMake Tools를 비활성화하세요.
+
 ## 2. 빌드
 
 ```bash
+git clone https://github.com/suhwanhwang/usb2ble-kbd.git
 cd usb2ble-kbd
-idf.py set-target esp32s3     # 처음 한 번 (sdkconfig 생성)
+idf.py set-target esp32s3     # 클론 후 처음 한 번 (build/와 sdkconfig 생성)
 idf.py build
 ```
 
-첫 빌드 때 `usb_host_hid`, `led_strip` 컴포넌트를 `managed_components/`에 자동으로 내려받습니다.
+- ⚠️ **`set-target`을 빼먹지 마세요.** `sdkconfig`는 Git에 올리지 않으므로, 새로 클론한 뒤 바로 빌드하면 기본값인 **ESP32(esp32)**로 설정돼 S3 보드에서 동작하지 않습니다. `sdkconfig`에 `CONFIG_IDF_TARGET="esp32"`가 보이거나 `dependencies.lock`의 `target`이 `esp32`로 바뀌었다면 `idf.py set-target esp32s3`를 다시 실행하세요.
+- 첫 빌드 때 `usb_host_hid`, `led_strip` 컴포넌트를 `managed_components/`에 자동으로 내려받습니다.
+- 설정은 `sdkconfig.defaults`가 기준입니다. 값을 바꾸려면 `idf.py menuconfig`를 쓰거나, `sdkconfig.defaults`를 고친 뒤 `sdkconfig`를 지우고 다시 빌드합니다.
 
 ### 자주 쓰는 명령
 
 | 명령 | 하는 일 |
 |---|---|
 | `idf.py build` | 빌드 |
-| `idf.py -p PORT flash monitor` | 업로드 후 로그 보기 (종료 `Ctrl + ]`) |
+| `idf.py -p PORT flash` | 업로드 |
+| `idf.py -p PORT monitor` | 시리얼 로그 보기 (종료 `Ctrl + ]`) |
+| `idf.py -p PORT flash monitor` | 업로드 후 바로 로그 |
 | `idf.py menuconfig` | 설정 변경 |
 | `idf.py fullclean` | 빌드 폴더 삭제 |
 | `idf.py -p PORT erase-flash` | 플래시 전체 삭제 (페어링 정보 포함) |
 
-## 3. 보드에 올리기 (다운로드)
+## 3. 보드에 올리기 (플래시)
 
 별도 USB to Serial 어댑터는 필요 없습니다 (보드에 CH343P 내장).
 
@@ -155,14 +187,37 @@ idf.py build
    ```
    `/dev/cu.usbmodem…` 또는 `/dev/cu.wchusbserial…` 형태로 보입니다.
    안 보이면 케이블이 충전 전용인지 먼저 확인하고, 그래도 없으면 WCH 공식 CH34x macOS 드라이버를 설치하세요.
-3. 플래시 + 로그 보기:
+3. 플래시:
    ```bash
-   idf.py -p /dev/cu.usbmodemXXXX flash monitor
+   idf.py -p /dev/cu.usbmodemXXXX flash
    ```
-   모니터 종료: `Ctrl + ]`
 4. 연결이 안 되면: **BOOT 버튼을 누른 채 RST를 눌렀다 떼고**, BOOT를 뗀 뒤 다시 flash.
 
-## 4. 연결 (단계별 확인)
+## 4. 모니터링 (시리얼 로그)
+
+```bash
+idf.py -p /dev/cu.usbmodemXXXX monitor             # 보드를 리셋하고 로그 보기
+idf.py -p /dev/cu.usbmodemXXXX monitor --no-reset  # 리셋 없이 지금 상태 그대로 보기
+```
+
+- 종료: `Ctrl + ]`. 모니터가 포트를 잡고 있으면 flash가 `Could not exclusively lock port`로 실패하니 먼저 종료하세요(`flash monitor`나 VS Code 🔥 버튼은 알아서 처리).
+- 케이블을 뽑으면 `Waiting for the device to reconnect`가 나오고, 다시 꽂으면 자동으로 이어집니다.
+- 모니터를 열면 기본적으로 보드가 리셋됩니다. 이미 실행 중인 상태(예: 딥 슬립 직전, 문제 재현 중)를 보려면 `--no-reset`을 쓰세요.
+- CH343P 케이블만으로는 키보드(USB-A VBUS)에 전원이 들어가지 않으니, 키보드까지 테스트할 때는 배터리 스위치를 켜 두세요.
+
+주요 로그:
+
+| 로그 | 의미 |
+|---|---|
+| `main: started (sleep after 600 s idle / 180 s unconnected)` | 부팅 완료, 딥 슬립 타이머 설정 |
+| `ble_kbd: advertising` | iPad 연결 대기 (LED 파랑 깜빡임) |
+| `ble_kbd: connected` / `paired/encrypted` | iPad 연결·암호화 완료 |
+| `ble_kbd: conn params ...` | 연결 간격·slave latency·timeout (iPad는 보통 15ms, latency 4로 바꿈) |
+| `usb_kbd: keyboard attached (iface 0)` | 키보드 인식 (LED 초록) |
+| `usb_kbd: LEDs -> keyboard: 0x..` | 키보드로 보낸 LED 상태 (Num Lock은 펌웨어가 관리) |
+| `main: deep sleep (...)` | 딥 슬립 진입 (스위치를 껐다 켜거나 RST로 깨움) |
+
+## 5. 연결 (단계별 확인)
 
 나눠서 확인하면 문제가 USB 쪽인지 BLE 쪽인지 바로 구분할 수 있습니다.
 
@@ -184,7 +239,7 @@ I (xxx) usb_kbd: LEDs -> keyboard: 0x00 (num lock off)
 
 첫 페어링 때 `E BT_GATT: ... GATT_INSUF_AUTHENTICATION`과 `W BT_SMP: FOR LE SC LTK IS USED INSTEAD OF STK`가 찍힐 수 있습니다. iPad가 암호화 전에 HID 설정을 쓰려다 거절당한 뒤 페어링을 시작하는 정상 과정입니다.
 
-## 5. 코드 설명
+## 6. 코드 설명
 
 ### main.c: 초기화와 연결
 
